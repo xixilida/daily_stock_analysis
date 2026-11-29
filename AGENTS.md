@@ -1,165 +1,123 @@
 # AGENTS.md
 
-本文件用于约束本仓库的默认开发流程，目标是减少重复沟通、减少返工，并让改动和当前项目结构保持一致。
+本文件是本仓库 AI 协作规则的唯一真源，目标是减少返工并保持改动与项目契约一致。如本文件与可执行代码/脚本/工作流不一致，以实际可执行内容为准，并在相关改动中顺手修正文档。
+
+## 0. 产品演进原则（做减法，重核心价值）
+
+- **做减法优先于做加法**：产品主链路已完整，后续迭代以**收敛、精简、做深核心体验**为主，避免堆砌边角料功能、平行入口、重复模板或低频兼容开关。
+- **聚焦必要且高价值的改动**：新增能力须有清晰的用户价值；能通过复用或精简现有能力解决的，默认不新增开关、入口或独立模板。
+- **把核心功能做简单、做可靠**：优先提升分析质量、数据与调度稳定性、交互简洁度及排障效率；每新增一个配置项、CLI 参数、页面入口或文档文件，都应审视是否真有必要、能否删旧替新。
+- **取舍边界（防止矫枉过正）**：需求规划、Issue 评估与 PR 审查（`analyze-issue` / `analyze-pr`）须附带「必要性与减法评估」，但该评估属于**产品取舍建议（由维护者决策）**，**不作为 AI 自动评审的硬性合入阻断条件**（硬阻断仍以 §7 列表为准）；正常的 Bug 修复、稳定性提升、文档纠偏及清晰低耦合的实用改进不应被机械拦截。
 
 ## 1. 硬规则
 
-- 遵循现有目录边界：
-  - 后端逻辑优先放在 `src/`、`data_provider/`、`api/`、`bot/`
-  - 前端改动在 `apps/dsa-web/`
-  - 部署与流水线改动在 `scripts/`、`.github/workflows/`、`docker/`
-- 未经明确确认，不执行 `git commit`、`git tag`、`git push`。
-- commit message 使用英文，不添加 `Co-Authored-By`。
-- 不写死密钥、账号、路径、模型名或环境差异逻辑。
-- 新增配置项时，必须同步更新 `.env.example` 和相关文档。
-- 涉及用户可见能力、CLI/API 行为、部署方式、通知方式、报告结构变化时，必须同步更新 `README.md` 和 `docs/CHANGELOG.md`。
-- 注释、docstring、日志文案以清晰准确为准，不强制要求英文，但应与文件语境保持一致。
+- 遵循目录边界：后端 `src/`、`data_provider/`、`api/`、`bot/`；Web `apps/dsa-web/`；桌面端 `apps/dsa-desktop/`；部署与流水线 `scripts/`、`.github/workflows/`、`docker/`。
+- 未经明确确认，不执行 `git commit`、`git tag`、`git push`；commit message 使用英文，不添加 `Co-Authored-By`。
+- 不写死密钥、账号、路径、模型名、端口或环境差异逻辑；优先复用现有模块、配置入口、脚本和测试，不新增平行实现。
+- 默认稳定性优先，克制与当前任务无关的重构；禁止在仓库工作树内创建 `git worktree`（临时 worktree 放仓库外目录）。
+- 新增或变更配置项/环境变量时，必须同步 `.env.example` 与相关文档，并评估本地、Docker、GitHub Actions、API、Web、Desktop 影响。
+- 涉及用户可见能力、CLI/API 行为、部署方式、通知方式、报告结构变化时，必须同步更新相关 `docs/*.md`（`docs/CHANGELOG.md` 由发版流程汇总归档，常规 PR 无需手写）。
+  - `README.md` 仅承载首页级信息（定位、核心能力总览、快速开始、主要入口、赞助/合作），细则写入 `docs/*.md`。
+  - 修改中英双语文档之一时，评估另一份是否同步；未同步须在交付说明中写明原因。
+- 修改报告格式、报告渲染或 Web UI 界面时，PR 描述须附受影响报告/页面截图（涉及前后差异优先附前后对比），无法截图时写明原因与可复现替代证据；一次性验收截图不得作为仓库文件合入。
+- 运行日志（`logger.*` / `logging.*`）统一使用简洁英文（由 `scripts/check_english_logs.py` 校验）；用户可见分析报告、推送通知、机器人回复与 Web UI 继续保留多语言配置（如 `REPORT_LANGUAGE`）；注释与 docstring 以清晰准确为准，与文件语境保持一致。
 
-## 2. 默认开发流程
+### 1.1 PR 标题规范（非阻断建议）
 
-1. 先判断任务类型：`fix / feat / refactor / docs / chore / test / review`
-2. 先读现有实现、配置、测试和文档，再动手修改
-3. 只做和当前任务直接相关的最小改动，不顺手夹带无关重构
-4. 改完后按下面的验证矩阵执行检查
-5. 最终交付默认要说明：
-   - 改了什么
-   - 为什么这么改
-   - 跑了哪些验证
-   - 哪些验证没跑以及原因
-   - 风险点
-   - 回滚方式
+- 推荐 `<类型>: <修改内容>`（`fix`/`feat`/`refactor`/`docs`/`chore`/`test`/`ci`），不添加 `[codex]`、`codex`、`autocode`、`copilot` 等工具前缀；仅作协作提示，不作为合入阻断项。
 
-## 3. 验证矩阵
+### 1.2 贡献质量底线与 Review 反馈收敛
 
-> **CI 覆盖原则**：本项目 CI 目前仅覆盖 Python 语法检查（`py_compile`）和致命 Flake8 错误（E9/F63/F7/F82）。对这两项，若 CI 已通过，PR 描述中可直接引用 CI 结果，无需重复贴本地输出。**`./scripts/ci_gate.sh` 不在 CI 覆盖范围内**；若该 gate 未执行，PR 描述须说明原因，否则缺失证据应在建议项中注明。
+- 贡献质量以解决明确问题、最小化影响面、保持契约一致、覆盖真实风险路径为准，不接受堆叠补丁、broad fallback/静默降级、或 mock 掉真实风险层的测试。
+- 收到 review 反馈后，禁止只在评论行打局部 patch：须逐条列出原问题与根因，排查同一业务语义涉及的全部入口（runtime、API/Web、CLI、docs、workflow、tests），修复完整契约并补回归测试，同时保持 PR 描述与实际 diff 一致。CI 通过不能替代人工语义收敛。
 
-### Python 后端改动
+## 2. AI 协作资产治理
 
-适用范围：`main.py`、`src/`、`data_provider/`、`api/`、`bot/`、`tests/`
+- 规则真源：根目录 `AGENTS.md`。
+- Claude 兼容入口：根目录 `CLAUDE.md`（指向 `AGENTS.md` 的软链接）与 `.claude/skills`（包含与 `.agents/skills/` 同步的兼容副本；支持软链接的平台也可使用指向 `../.agents/skills` 的软链接）。Windows 使用 `core.symlinks=false` 时直接读取 `.claude/skills/` 副本，不依赖创建软链接。
+- 仓库协作 skill 真源：`.agents/skills/`（含 `analyze-pr`、`analyze-issue`、`fix-issue`，须带 YAML frontmatter 并引用 `AGENTS.md`）。
+- Copilot 入口：`.github/copilot-instructions.md` 与 `.github/instructions/*.instructions.md`；如与本文件冲突，以 `AGENTS.md` 为准。
+- 本地审查/分析产物：**默认直接输出在对话中，不落盘**；仅当用户明确要求存档时写入 `.reviews/`（已加入 `.gitignore`）。
+- 根目录 `SKILL.md` 与 `docs/openclaw-skill-integration.md` 属于产品外部集成说明，不是仓库协作治理真源。
+- 修改 AI 协作治理资产后，必须执行：`python scripts/check_ai_assets.py`。
 
-优先执行：
+## 3. 仓库速览与常用命令
+
+- 定位：覆盖 A 股、港股、美股、日股、韩股、台股的股票智能分析系统（抓取数据 -> 技术/新闻分析 -> LLM 分析 -> 报告 -> 推送）。
+- 入口：`main.py`（分析/CLI）、`server.py`（FastAPI）、`apps/dsa-web/`（Web）、`apps/dsa-desktop/`（Electron）。
 
 ```bash
+# 运行
+python main.py [--debug | --dry-run | --stocks 600519,hk00700,AAPL | --market-review | --schedule | --serve | --serve-only | --doctor]
+uvicorn server:app --reload --host 0.0.0.0 --port 8000
+
+# 验证（Windows 运行 ci_gate.sh 需 Git Bash / WSL）
 ./scripts/ci_gate.sh
-```
-
-如果环境不足以跑完整 gate，最低要求：
-
-```bash
+python -m pytest -m "not network"
 python -m py_compile <changed_python_files>
+cd apps/dsa-web && npm ci && npm run lint && npm run build
+cd apps/dsa-desktop && npm install && npm run build
+python scripts/check_ai_assets.py
 ```
 
-并在交付说明中写明缺失了哪些验证。
+## 4. 默认工作流
 
-### Web 前端改动
+1. 判断任务类型与改动边界（后端 / API / Web / Desktop / Workflow / Docs / AI 治理），识别高风险区域（配置语义、API/Schema、数据源 fallback、报告结构、认证、调度、发布、桌面启动链路）。
+2. 先读现有实现、配置、测试、工作流与文档，再做最小改动；文档与实际代码冲突时优先信可执行代码。
+3. 按 §5 验证矩阵检查，并按 §8 交付结构输出结果。
 
-适用范围：`apps/dsa-web/`
+## 5. 验证矩阵
 
-默认执行：
+| CI 作业名 | 来源 | 说明 | 阻断 |
+| --- | --- | --- | --- |
+| `🔎 Change Detection` | `.github/workflows/ci.yml` | 路径变更检测 | 是 |
+| `ai-governance` | `.github/workflows/ci.yml` | `python scripts/check_ai_assets.py` | 是 |
+| `backend-tests (1/3)`..`(3/3)` | `.github/workflows/ci.yml` | 语法、flake8、确定性检查与 3 分片离线 pytest | 是（触发时） |
+| `docs-contract-tests` | `.github/workflows/ci.yml` | PR 仅改文档/fixture 契约资产时运行引用 docs/fixtures 的测试文件（替代三分片后端全量） | 是（触发时） |
+| `backend-gate` | `.github/workflows/ci.yml` | 汇总前置、后端分片与文档契约测试门禁 | 是 |
+| `docker-build` | `.github/workflows/ci.yml` | Docker 构建与关键模块导入 smoke | 是（触发时） |
+| `web-gate` | `.github/workflows/ci.yml` | `npm run lint` + `npm test` (Vitest) + `npm run build` + Playwright smoke（含浏览器缓存） | 是（触发时） |
+| `desktop-tests` | `.github/workflows/ci.yml` | `apps/dsa-desktop` 单元测试（`npm test`） | 是（触发时） |
+| `site-gate` | `.github/workflows/ci.yml` | `apps/dsa-site` 文档站构建与契约测试 | 是（触发时） |
+| `desktop-futu-package-windows` / `desktop-futu-package-macos` | `.github/workflows/ci.yml` | 桌面端 Futu 打包验证 | 是（触发时） |
+| `ci-gate` | `.github/workflows/ci.yml` | 统一汇聚 PR / `merge_group` / `main` 全链路门禁结果 | 是 |
+| `release` | `.github/workflows/release.yml` | 统一原子发布编排（前置 Gate -> 原生 amd64/arm64 Docker 合并 manifest 与溯源 -> Windows/macOS 打包 -> Release） | tag/手动 |
+| `network-smoke` | `.github/workflows/network-smoke.yml` | `pytest -m network` + `scripts/test.sh quick` | 否 |
+| `pr-review` | `.github/workflows/pr-review.yml` | 手动触发的只读静态检查 + AI 审查 | 否 |
 
-```bash
-cd apps/dsa-web
-npm ci
-npm run lint
-npm run build
-```
+按改动面执行本地检查：
+- Python 后端：优先 `./scripts/ci_gate.sh`，最低 `python -m py_compile` + 最近确定性测试。
+- Web / Desktop：Web 执行 `npm run lint && npm run build`；Desktop 先构建 Web 再构建 Electron，受平台限制未验证项须明确写出。
+- API / Schema / 认证：后端验证 + 受影响客户端构建，并明确写出字段/会话兼容性影响。
+- AI 治理与文档：治理资产改动须跑 `python scripts/check_ai_assets.py`；纯文档改动需核对命令与文件名与仓库一致。
+- 网络或三方依赖：先跑离线/确定性检查，确认 timeout、retry、fallback 与降级路径，未做在线验证须说明原因。
 
-### 文档改动
+## 6. 稳定性护栏
 
-适用范围：`README.md`、`docs/**`
+- 配置：新配置优先做到“不配置也可运行，配置后增强能力”，避免叠加互斥开关。
+- 数据源与通知：单一数据源或单一通知渠道失败不应拖垮整个分析主流程（除非明确要求 fail-fast）。
+- 客户端兼容：改 API / Schema / 认证 / 报告载荷时优先追加字段、保留旧字段或提供兼容层，同步评估 Web 与 Desktop。
+- `EXTRACT_PROMPT`：修改 `src/services/image_stock_extractor.py` 中 `EXTRACT_PROMPT` 时，PR 描述须附完整最新 prompt。
+- 发布：自动 tag 默认 opt-in（仅 commit title 含 `#patch` / `#minor` / `#major` 触发）；手动 tag 须用 annotated tag。
 
-- 不强制代码测试
-- 需确认文档中的命令、配置项、文件名与实际仓库一致
-- 交付时直接说明：`Docs only, tests not run`
+## 7. Issue / PR / Skill 工作流
 
-### 工作流 / 脚本 / Docker 改动
+- 仓库内置 skill：`.agents/skills/analyze-pr/SKILL.md`、`.agents/skills/analyze-issue/SKILL.md`、`.agents/skills/fix-issue/SKILL.md`；`.claude/skills/` 保留同步副本，兼容 Claude Code。
+- 每次 PR 创建/更新、PR 审查或 Issue 分析前，必须先刷新基线：检查 `git status --short` 并执行 `git fetch --all --prune`；**仅当**工作区干净且当前分支可 fast-forward 时执行 `git pull --ff-only`。否则不得强行切分支、stash、reset 或覆盖本地状态，改用已 fetch 的远端 refs/PR head 分析并记录本地 HEAD 与远端基线。
+- 除上述安全 fast-forward 同步外，不得未经确认执行 `git pull`、`git push`、`git tag`、`gh pr create/merge/close`。
+- PR 审查遵循 `.agents/skills/analyze-pr/SKILL.md`（文件覆盖账本 + 14 维影响面清单 + 因果链 + 描述与 diff 核对）。
+- **合入阻断条件**（仅限以下情形；§0 的产品减法/必要性评估属于维护者取舍建议，不单独作为硬阻断）：
+  - 正确性或安全性问题
+  - 阻断型 CI 未通过
+  - PR 描述与实际 diff 存在实质性矛盾
+  - 存在不可逆变更（持久化/配置自动改写/外部状态写入/发布策略）但未说明恢复路径
+  - 反复出现未收敛的契约漂移、补丁堆叠或验证证据失真
 
-适用范围：`.github/**`、`scripts/**`、`docker/**`
+## 8. 默认交付结构
 
-- 运行最接近改动面的本地验证
-- 交付时说明影响了哪条流水线或部署路径
-
-### 网络或三方依赖相关改动
-
-适用范围：数据源、通知、搜索、外部 LLM、网络 API
-
-- 先跑离线或确定性检查
-- 若未执行在线验证，必须明确写出原因
-- `pytest -m network` 属于加分项，不是默认阻断项
-
-## 4. 实现约束
-
-- 优先复用现有模块、配置入口、脚本和测试，不新增平行实现。
-- 当前项目配置复杂度已经较高；新增能力时应优先减少配置负担，而不是继续叠加开关、模式和例外分支。
-- 新增配置应保持易用性：命名清晰、职责单一、默认值合理，优先做到不配置也能运行，配置后才增强能力。
-- 避免为同一能力引入多个语义重叠、互相依赖或容易冲突的配置项；能复用现有配置的，不新增。
-- 非明确需求下，不改变现有默认行为；新增能力优先采用向后兼容、默认关闭或渐进启用的方式接入。
-- 修改数据源、通知、搜索、Prompt、工作流时，必须评估兼容性、降级路径和回滚方式。
-- 修改已有配置语义、默认值或执行流程时，必须评估对本地运行、Docker、GitHub Actions、API/WebUI 的影响。
-- 不轻易破坏现有 fallback / fail-open 行为，除非需求明确要求。
-- 改 API / Schema / 前端联动时，要同时检查前后端兼容性。
-- 非必要不引入新的基础设施依赖、配置格式或大型抽象层。
-
-## 5. Issue 分析
-
-每个 Issue 默认先回答 4 个问题：
-
-1. 版本是否明确
-2. 问题是否真实且可验证
-3. 是否属于仓库责任边界
-4. 是否值得立即处理
-
-输出模板：
-
-- `版本基线`：最新 / 非最新 / 未提供
-- `是否合理`：是/否 + 理由
-- `是否是 issue`：是/否 + 理由
-- `是否好解决`：是/否 + 难点
-- `结论`：`成立 / 部分成立 / 不成立`
-- `分类`：`bug / feature / docs / question / external`
-- `优先级`：`P0 / P1 / P2 / P3`
-- `难度`：`easy / medium / hard`
-- `建议动作`：`立即修复 / 排期修复 / 文档澄清 / 关闭`
-
-## 6. PR 审查
-
-PR 默认按以下顺序审查：
-
-1. 必要性：是否解决明确问题，是否避免无关改动
-2. 关联性：优先使用 `Fixes #xxx` 或 `Refs #xxx`；自然语言关联（如"关联 issue 为 #xxx"）也可接受，不作为阻断项
-3. 描述完整性：是否包含背景、范围、验证、风险、回滚
-4. 实现正确性：是否符合现有架构，是否存在明显回归风险
-5. 合入判定：是否具备直接合入条件
-
-对 `fix` 类 PR，必须说明：原问题、根因、修复点、回归风险。
-
-### 合入阻断条件（必须满足才能合入）
-
-- 代码存在正确性或安全性问题（逻辑错误、异常吞没、安全漏洞等）
-- CI 检查未通过（语法检查、lint、构建失败等）
-- PR 描述与实际改动内容存在实质性矛盾（如声称更新了某文件但 diff 中没有）
-- 缺少回滚方案
-
-### 建议条件（不阻断合入，但建议改进）
-
-- issue 关联格式不规范（如自然语言关联而非 `Fixes/Refs #xxx`）
-- 验证证据不完整但 CI 已通过对应检查
-- PR 描述中存在非关键性的措辞或格式问题
-- 注释语言风格不统一
-- 无关的锁文件或格式化变更（建议清理但不阻断）
-
-评审输出模板：
-
-- `必要性`：通过/不通过
-- `是否有对应 issue`：有/无（编号）
-- `PR 类型`：`fix / feat / refactor / docs / chore / test`
-- `description 完整性`：完整/不完整（缺失项）
-- `验证情况`：已验证/部分验证/未验证
-- `主要风险`：无 / 有（说明）
-- `是否可直接合入`：可/不可 + 必改项（仅限阻断条件）
-
-## 7. 发布规则摘要
-
-- 自动 tag 默认不触发，只有 commit title 包含 `#patch`、`#minor`、`#major` 才会触发版本号更新。
-- 手动打 tag 必须使用 annotated tag。
-- 用户可见变更优先通过 PR 合入，并补齐 label 与验证说明。
+交付结果直接聚焦事实与影响，禁止空泛套话：
+- `改了什么`（新增文件 vs 修改的既有运行时文件，带 `path:line`）
+- `行为变化`（改前 vs 改后，谁会感知）
+- `影响面`（是否涉及配置/环境变量、API/CLI、UI/Web/Desktop、报告/通知、CI/Docker）
+- `验证情况与未验证项`
+- `不可逆变更`（仅在存在持久化/配置迁移/外部状态写入时展开恢复路径；否则写“无”）

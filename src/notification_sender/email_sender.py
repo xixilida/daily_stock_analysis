@@ -15,8 +15,9 @@ from email.header import Header
 from email.utils import formataddr
 import smtplib
 
+from data_provider.base import normalize_stock_code
 from src.config import Config
-from src.formatters import markdown_to_html_document
+from src.formatters import markdown_to_html_document, strip_hidden_markdown_metadata
 
 
 logger = logging.getLogger(__name__)
@@ -72,13 +73,16 @@ class EmailSender:
         """
         Look up email receivers for given stock codes based on stock_email_groups.
         Returns union of receivers for all matching groups; falls back to default if none match.
+        Stock codes are canonicalized before comparison so that equivalent
+        formats (e.g. SH600519 vs 600519) match correctly.
         """
         if not stock_codes or not self._stock_email_groups:
             return self._email_config['receivers']
+        normalized_codes = [normalize_stock_code(c) for c in stock_codes]
         seen: set = set()
         result: List[str] = []
         for stocks, emails in self._stock_email_groups:
-            for code in stock_codes:
+            for code in normalized_codes:
                 if code in stocks:
                     for e in emails:
                         if e not in seen:
@@ -104,9 +108,36 @@ class EmailSender:
                 seen.add(e)
                 result.append(e)
         return result
+
+    def _format_sender_address(self, sender: str) -> str:
+        """Encode display name safely so non-ASCII sender names work across SMTP providers."""
+        sender_name = self._email_config.get('sender_name') or '股票分析助手'
+        return formataddr((str(Header(str(sender_name), 'utf-8')), sender))
+
+    @staticmethod
+    def _close_server(server: Optional[smtplib.SMTP]) -> None:
+        """Best-effort SMTP cleanup to avoid leaving sockets open on header/build errors.
+
+        Exceptions from quit()/close() are intentionally silenced — connection may already
+        be in a broken state, and there is nothing useful to do at this point.
+        """
+        if server is None:
+            return
+        try:
+            server.quit()
+        except Exception:
+            try:
+                server.close()
+            except Exception:
+                pass
     
     def send_to_email(
-        self, content: str, subject: Optional[str] = None, receivers: Optional[List[str]] = None
+        self,
+        content: str,
+        subject: Optional[str] = None,
+        receivers: Optional[List[str]] = None,
+        *,
+        timeout_seconds: Optional[float] = None,
     ) -> bool:
         """
         通过 SMTP 发送邮件（自动识别 SMTP 服务器）
@@ -120,30 +151,33 @@ class EmailSender:
             是否发送成功
         """
         if not self._is_email_configured():
-            logger.warning("邮件配置不完整，跳过推送")
+            logger.warning("Email configuration incomplete, skipping notification")
             return False
         
         sender = self._email_config['sender']
         password = self._email_config['password']
         receivers = receivers or self._email_config['receivers']
+        server: Optional[smtplib.SMTP] = None
         
         try:
             # 生成主题
             if subject is None:
                 date_str = datetime.now().strftime('%Y-%m-%d')
                 subject = f"📈 股票智能分析报告 - {date_str}"
+
+            sanitized_content = strip_hidden_markdown_metadata(content).strip()
             
             # 将 Markdown 转换为简单 HTML
-            html_content = markdown_to_html_document(content)
+            html_content = markdown_to_html_document(sanitized_content)
             
             # 构建邮件
             msg = MIMEMultipart('alternative')
             msg['Subject'] = Header(subject, 'utf-8')
-            msg['From'] = formataddr((self._email_config.get('sender_name', '股票分析助手'), sender))
+            msg['From'] = self._format_sender_address(sender)
             msg['To'] = ', '.join(receivers)
             
             # 添加纯文本和 HTML 两个版本
-            text_part = MIMEText(content, 'plain', 'utf-8')
+            text_part = MIMEText(sanitized_content, 'plain', 'utf-8')
             html_part = MIMEText(html_content, 'html', 'utf-8')
             msg.attach(text_part)
             msg.attach(html_part)
@@ -156,39 +190,40 @@ class EmailSender:
                 smtp_server = smtp_config['server']
                 smtp_port = smtp_config['port']
                 use_ssl = smtp_config['ssl']
-                logger.info(f"自动识别邮箱类型: {domain} -> {smtp_server}:{smtp_port}")
+                logger.info(f"Auto-detected email provider: {domain} -> {smtp_server}:{smtp_port}")
             else:
                 # 未知邮箱，尝试通用配置
                 smtp_server = f"smtp.{domain}"
                 smtp_port = 465
                 use_ssl = True
-                logger.warning(f"未知邮箱类型 {domain}，尝试通用配置: {smtp_server}:{smtp_port}")
+                logger.warning(f"Unknown email provider {domain}, trying generic config: {smtp_server}:{smtp_port}")
             
             # 根据配置选择连接方式
             if use_ssl:
                 # SSL 连接（端口 465）
-                server = smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=30)
+                server = smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=timeout_seconds or 30)
             else:
                 # TLS 连接（端口 587）
-                server = smtplib.SMTP(smtp_server, smtp_port, timeout=30)
+                server = smtplib.SMTP(smtp_server, smtp_port, timeout=timeout_seconds or 30)
                 server.starttls()
             
             server.login(sender, password)
             server.send_message(msg)
-            server.quit()
             
-            logger.info(f"邮件发送成功，收件人: {receivers}")
+            logger.info(f"Email sent successfully to recipients: {receivers}")
             return True
             
         except smtplib.SMTPAuthenticationError:
-            logger.error("邮件发送失败：认证错误，请检查邮箱和授权码是否正确")
+            logger.error("Email send failed: authentication error, please check email and auth code")
             return False
         except smtplib.SMTPConnectError as e:
-            logger.error(f"邮件发送失败：无法连接 SMTP 服务器 - {e}")
+            logger.error(f"Email send failed: unable to connect to SMTP server - {e}")
             return False
         except Exception as e:
-            logger.error(f"发送邮件失败: {e}")
+            logger.error(f"Failed to send email: {e}")
             return False
+        finally:
+            self._close_server(server)
 
     def _send_email_with_inline_image(
         self, image_bytes: bytes, receivers: Optional[List[str]] = None
@@ -199,14 +234,13 @@ class EmailSender:
         sender = self._email_config['sender']
         password = self._email_config['password']
         receivers = receivers or self._email_config['receivers']
+        server: Optional[smtplib.SMTP] = None
         try:
             date_str = datetime.now().strftime('%Y-%m-%d')
             subject = f"📈 股票智能分析报告 - {date_str}"
             msg = MIMEMultipart('related')
             msg['Subject'] = Header(subject, 'utf-8')
-            msg['From'] = formataddr(
-                (self._email_config.get('sender_name', '股票分析助手'), sender)
-            )
+            msg['From'] = self._format_sender_address(sender)
             msg['To'] = ', '.join(receivers)
 
             alt = MIMEMultipart('alternative')
@@ -239,9 +273,10 @@ class EmailSender:
                 server.starttls()
             server.login(sender, password)
             server.send_message(msg)
-            server.quit()
-            logger.info("邮件（内联图片）发送成功，收件人: %s", receivers)
+            logger.info("Email (inline image) sent successfully to recipients: %s", receivers)
             return True
         except Exception as e:
-            logger.error("邮件（内联图片）发送失败: %s", e)
+            logger.error("Email (inline image) send failed: %s", e)
             return False
+        finally:
+            self._close_server(server)

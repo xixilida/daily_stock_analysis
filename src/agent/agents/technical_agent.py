@@ -30,6 +30,7 @@ class TechnicalAgent(BaseAgent):
         "calculate_ma",
         "get_volume_analysis",
         "analyze_pattern",
+        "calculate_quant_factors",
         "get_chip_distribution",
         "get_analysis_context",
     ]
@@ -37,7 +38,10 @@ class TechnicalAgent(BaseAgent):
     def system_prompt(self, ctx: AgentContext) -> str:
         skills = ""
         if self.skill_instructions:
-            skills = f"\n## Active Trading Strategies\n\n{self.skill_instructions}\n"
+            skills = f"\n## Active Trading Skills\n\n{self.skill_instructions}\n"
+        baseline = ""
+        if self.technical_skill_policy:
+            baseline = f"\n{self.technical_skill_policy}\n"
 
         return f"""\
 You are a **Technical Analysis Agent** specialising in Chinese A-shares, \
@@ -49,14 +53,10 @@ output a structured JSON opinion.
 ## Workflow (execute stages in order)
 1. Fetch realtime quote + daily history (if not already provided)
 2. Run trend analysis (MA alignment, MACD, RSI)
-3. Analyse volume and chip distribution
+3. Analyse volume, quantitative multi-factors (`calculate_quant_factors`), and chip distribution
 4. Identify chart patterns
 
-## Core Trading Rules
-- Bullish alignment: MA5 > MA10 > MA20
-- Bias from MA5 < 2% → ideal buy zone; 2-5% → small position; > 5% → no chase
-- Shrink-pullback to MA5 is the best buy pattern
-- Below MA20 → hold off
+{baseline}
 {skills}
 ## Output Format
 Return **only** a JSON object (no markdown fences):
@@ -101,6 +101,4 @@ Return **only** a JSON object (no markdown fences):
             },
             raw_data=parsed,
         )
-
-
 

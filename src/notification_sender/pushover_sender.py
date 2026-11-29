@@ -35,7 +35,13 @@ class PushoverSender:
         """检查 Pushover 配置是否完整"""
         return bool(self._pushover_config['user_key'] and self._pushover_config['api_token'])
 
-    def send_to_pushover(self, content: str, title: Optional[str] = None) -> bool:
+    def send_to_pushover(
+        self,
+        content: str,
+        title: Optional[str] = None,
+        *,
+        timeout_seconds: Optional[float] = None,
+    ) -> bool:
         """
         推送消息到 Pushover
         
@@ -57,12 +63,12 @@ class PushoverSender:
         Args:
             content: 消息内容（Markdown 格式，会转为纯文本）
             title: 消息标题（可选，默认为"股票分析报告"）
-            
+
         Returns:
             是否发送成功
         """
         if not self._is_pushover_configured():
-            logger.warning("Pushover 配置不完整，跳过推送")
+            logger.warning("Pushover configuration incomplete, skipping notification")
             return False
         
         user_key = self._pushover_config['user_key']
@@ -84,10 +90,18 @@ class PushoverSender:
         
         if len(plain_content) <= max_length:
             # 单条消息发送
-            return self._send_pushover_message(api_url, user_key, api_token, plain_content, title)
+            return self._send_pushover_message(api_url, user_key, api_token, plain_content, title, timeout_seconds=timeout_seconds)
         else:
             # 分段发送长消息
-            return self._send_pushover_chunked(api_url, user_key, api_token, plain_content, title, max_length)
+            return self._send_pushover_chunked(
+                api_url,
+                user_key,
+                api_token,
+                plain_content,
+                title,
+                max_length,
+                timeout_seconds=timeout_seconds,
+            )
       
     def _send_pushover_message(
         self, 
@@ -96,7 +110,9 @@ class PushoverSender:
         api_token: str, 
         message: str, 
         title: str,
-        priority: int = 0
+        priority: int = 0,
+        *,
+        timeout_seconds: Optional[float] = None,
     ) -> bool:
         """
         发送单条 Pushover 消息
@@ -118,24 +134,24 @@ class PushoverSender:
                 "priority": priority,
             }
             
-            response = requests.post(api_url, data=payload, timeout=30)
+            response = requests.post(api_url, data=payload, timeout=timeout_seconds or 30)
             
             if response.status_code == 200:
                 result = response.json()
                 if result.get('status') == 1:
-                    logger.info("Pushover 消息发送成功")
+                    logger.info("Pushover message sent successfully")
                     return True
                 else:
-                    errors = result.get('errors', ['未知错误'])
-                    logger.error(f"Pushover 返回错误: {errors}")
+                    errors = result.get('errors', ['unknown error'])
+                    logger.error(f"Pushover returned error: {errors}")
                     return False
             else:
-                logger.error(f"Pushover 请求失败: HTTP {response.status_code}")
-                logger.debug(f"响应内容: {response.text}")
+                logger.error(f"Pushover request failed: HTTP {response.status_code}")
+                logger.debug(f"Response body: {response.text}")
                 return False
                 
         except Exception as e:
-            logger.error(f"发送 Pushover 消息失败: {e}")
+            logger.error(f"Failed to send Pushover message: {e}")
             return False
     
     def _send_pushover_chunked(
@@ -145,7 +161,9 @@ class PushoverSender:
         api_token: str, 
         content: str, 
         title: str,
-        max_length: int
+        max_length: int,
+        *,
+        timeout_seconds: Optional[float] = None,
     ) -> bool:
         """
         分段发送长 Pushover 消息
@@ -192,21 +210,27 @@ class PushoverSender:
         total_chunks = len(chunks)
         success_count = 0
         
-        logger.info(f"Pushover 分批发送：共 {total_chunks} 批")
+        logger.info(f"Pushover sending in {total_chunks} chunks")
         
         for i, chunk in enumerate(chunks):
             # 添加分页标记到标题
             chunk_title = f"{title} ({i+1}/{total_chunks})" if total_chunks > 1 else title
             
-            if self._send_pushover_message(api_url, user_key, api_token, chunk, chunk_title):
+            if self._send_pushover_message(
+                api_url,
+                user_key,
+                api_token,
+                chunk,
+                chunk_title,
+                timeout_seconds=timeout_seconds,
+            ):
                 success_count += 1
-                logger.info(f"Pushover 第 {i+1}/{total_chunks} 批发送成功")
+                logger.info(f"Pushover chunk {i+1}/{total_chunks} sent successfully")
             else:
-                logger.error(f"Pushover 第 {i+1}/{total_chunks} 批发送失败")
+                logger.error(f"Pushover chunk {i+1}/{total_chunks} send failed")
             
             # 批次间隔，避免触发频率限制
             if i < total_chunks - 1:
                 time.sleep(1)
-        
+
         return success_count == total_chunks
-    

@@ -20,7 +20,7 @@ https://github.com/open-dingtalk/dingtalk-stream-sdk-python
 """
 
 import logging
-import asyncio
+import inspect
 import threading
 from datetime import datetime
 from typing import Optional, Callable, Any
@@ -35,8 +35,8 @@ try:
     DINGTALK_STREAM_AVAILABLE = True
 except ImportError:
     DINGTALK_STREAM_AVAILABLE = False
-    logger.warning("[DingTalk Stream] dingtalk-stream SDK 未安装，Stream 模式不可用")
-    logger.warning("[DingTalk Stream] 请运行: pip install dingtalk-stream")
+    logger.warning("[DingTalk Stream] dingtalk-stream SDK not installed, Stream mode unavailable")
+    logger.warning("[DingTalk Stream] Please run: pip install dingtalk-stream")
 
 from bot.models import BotMessage, BotResponse, ChatType
 
@@ -44,12 +44,12 @@ from bot.models import BotMessage, BotResponse, ChatType
 class DingtalkStreamHandler:
     """
     钉钉 Stream 模式消息处理器
-    
+
     将 Stream SDK 的回调转换为统一的 BotMessage 格式，
     并调用命令分发器处理。
     """
 
-    def __init__(self, on_message: Callable[[BotMessage], BotResponse]):
+    def __init__(self, on_message: Callable[[BotMessage], Any]):
         """
         Args:
             on_message: 消息处理回调函数，接收 BotMessage 返回 BotResponse
@@ -98,6 +98,8 @@ class DingtalkStreamHandler:
                         self._parent._log_incoming_message(bot_message)
                         # 调用消息处理回调
                         response = self._parent._on_message(bot_message)
+                        if inspect.isawaitable(response):
+                            response = await response
 
                         # 发送回复
                         if response and response.text:
@@ -115,7 +117,7 @@ class DingtalkStreamHandler:
                     return AckMessage.STATUS_OK, 'OK'
 
                 except Exception as e:
-                    self.logger.error(f"[DingTalk Stream] 处理消息失败: {e}")
+                    self.logger.error(f"[DingTalk Stream] Failed to process message: {e}")
                     self.logger.exception(e)
                     return AckMessage.STATUS_SYSTEM_EXCEPTION, str(e)
 
@@ -126,7 +128,7 @@ class DingtalkStreamHandler:
     def _parse_stream_message(self, incoming: Any, raw_data: dict) -> Optional[BotMessage]:
         """
         解析 Stream 消息为统一格式
-        
+
         Args:
             incoming: ChatbotMessage 对象
             raw_data: 原始回调数据
@@ -177,7 +179,7 @@ class DingtalkStreamHandler:
             )
 
         except Exception as e:
-            logger.error(f"[DingTalk Stream] 解析消息失败: {e}")
+            logger.error(f"[DingTalk Stream] Failed to parse message: {e}")
             return None
 
     def _extract_command(self, text: str) -> str:
@@ -190,13 +192,13 @@ class DingtalkStreamHandler:
 class DingtalkStreamClient:
     """
     钉钉 Stream 模式客户端
-    
+
     封装 dingtalk-stream SDK，提供简单的启动接口。
-    
+
     使用方式：
         client = DingtalkStreamClient()
         client.start()  # 阻塞运行
-        
+
         # 或者在后台运行
         client.start_background()
     """
@@ -232,23 +234,23 @@ class DingtalkStreamClient:
         self._background_thread: Optional[threading.Thread] = None
         self._running = False
 
-    def _create_message_handler(self) -> Callable[[BotMessage], BotResponse]:
+    def _create_message_handler(self) -> Callable[[BotMessage], Any]:
         """创建消息处理函数"""
 
-        def handle_message(message: BotMessage) -> BotResponse:
+        async def handle_message(message: BotMessage) -> BotResponse:
             from bot.dispatcher import get_dispatcher
             dispatcher = get_dispatcher()
-            return dispatcher.dispatch(message)
+            return await dispatcher.dispatch_async(message)
 
         return handle_message
 
     def start(self) -> None:
         """
         启动 Stream 客户端（阻塞）
-        
+
         此方法会阻塞当前线程，直到客户端停止。
         """
-        logger.info("[DingTalk Stream] 正在启动...")
+        logger.info("[DingTalk Stream] Starting...")
 
         # 创建凭证
         credential = dingtalk_stream.Credential(
@@ -267,7 +269,7 @@ class DingtalkStreamClient:
         )
 
         self._running = True
-        logger.info("[DingTalk Stream] 客户端已启动，等待消息...")
+        logger.info("[DingTalk Stream] Client started, waiting for messages...")
 
         # 启动（阻塞）
         self._client.start_forever()
@@ -275,11 +277,11 @@ class DingtalkStreamClient:
     def start_background(self) -> None:
         """
         在后台线程启动 Stream 客户端（非阻塞）
-        
+
         适用于与其他服务（如 WebUI）同时运行的场景。
         """
         if self._background_thread and self._background_thread.is_alive():
-            logger.warning("[DingTalk Stream] 客户端已在运行")
+            logger.warning("[DingTalk Stream] Client is already running")
             return
 
         self._running = True
@@ -289,24 +291,25 @@ class DingtalkStreamClient:
             name="DingtalkStreamClient"
         )
         self._background_thread.start()
-        logger.info("[DingTalk Stream] 后台客户端已启动")
+        logger.info("[DingTalk Stream] Background client started")
 
     def _run_in_background(self) -> None:
         """后台运行（处理异常和重连）"""
+        import time
+
         while self._running:
             try:
                 self.start()
             except Exception as e:
-                logger.error(f"[DingTalk Stream] 运行异常: {e}")
+                logger.error(f"[DingTalk Stream] Runtime exception: {e}")
                 if self._running:
-                    logger.info("[DingTalk Stream] 5 秒后重连...")
-                    import time
+                    logger.info("[DingTalk Stream] Reconnecting in 5 seconds...")
                     time.sleep(5)
 
     def stop(self) -> None:
         """停止客户端"""
         self._running = False
-        logger.info("[DingTalk Stream] 客户端已停止")
+        logger.info("[DingTalk Stream] Client stopped")
 
     @property
     def is_running(self) -> bool:
@@ -326,7 +329,7 @@ def get_dingtalk_stream_client() -> Optional[DingtalkStreamClient]:
         try:
             _stream_client = DingtalkStreamClient()
         except (ImportError, ValueError) as e:
-            logger.warning(f"[DingTalk Stream] 无法创建客户端: {e}")
+            logger.warning(f"[DingTalk Stream] Failed to create client: {e}")
             return None
 
     return _stream_client
@@ -335,7 +338,7 @@ def get_dingtalk_stream_client() -> Optional[DingtalkStreamClient]:
 def start_dingtalk_stream_background() -> bool:
     """
     在后台启动钉钉 Stream 客户端
-    
+
     Returns:
         是否成功启动
     """
